@@ -145,7 +145,6 @@ struct MealDraftReview: View {
             get: { inbox.draft(id)?[keyPath: path] ?? fallback },
             set: {
                 guard var draft = inbox.draft(id) else { return }
-                reviewed = nil
                 draft[keyPath: path] = $0
                 inbox.edit(draft)
             }
@@ -158,7 +157,6 @@ struct MealDraftReview: View {
             return draft.items[index][keyPath: path] ?? ""
         }, set: {
             guard var draft = inbox.draft(id), draft.items.indices.contains(index) else { return }
-            reviewed = nil
             draft.items[index][keyPath: path] = $0
             inbox.edit(draft)
         })
@@ -224,14 +222,11 @@ struct MealDraftReview: View {
                         }
                     }
                     Section {
-                        Toggle("I reviewed the meal time, portions and totals", isOn: Binding(
-                            get: { reviewed == draft }, set: { reviewed = $0 ? draft : nil }
-                        )).disabled(issue != nil)
+                        Button("Review totals") {
+                            UIApplication.shared.endEditing()
+                            reviewed = draft
+                        }.disabled(issue != nil)
                         if let issue { Text(issue).foregroundStyle(.secondary) }
-                        Button("Save meal") {
-                            guard let reviewed, reviewed == draft else { return }
-                            Task { await inbox.save(reviewed) }
-                        }.disabled(reviewed != draft || issue != nil)
                         Button("Dismiss draft", role: .destructive) { Task { await inbox.dismiss(id) } }
                     }
                     if let message = inbox.message { Text(message).foregroundStyle(.secondary) }
@@ -243,6 +238,27 @@ struct MealDraftReview: View {
         }
         .navigationTitle("Review meal").navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.interactively)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button { UIApplication.shared.endEditing() } label: {
+                    Image(systemName: "keyboard.chevron.compact.down")
+                }
+                .accessibilityLabel("Dismiss keyboard")
+            }
+        }
+        .alert(
+            "Save this meal?",
+            isPresented: Binding(get: { reviewed != nil }, set: { if !$0 { reviewed = nil } }),
+            presenting: reviewed
+        ) { snapshot in
+            Button("Keep editing", role: .cancel) {}
+            Button("Save meal") { Task { await inbox.save(snapshot) } }
+        } message: { snapshot in
+            if let date = snapshot.date {
+                Text("\(snapshot.name)\n\(date.formatted(date: .abbreviated, time: .shortened))\n\nCarbs \(snapshot.carbs) g\nProtein \(snapshot.protein) g\nFat \(snapshot.fat) g")
+            }
+        }
         .sheet(isPresented: $choosingTime) {
             NavigationStack {
                 DatePicker("Meal time", selection: $chosenTime, in: ...Date())
