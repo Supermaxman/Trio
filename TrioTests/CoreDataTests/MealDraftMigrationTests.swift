@@ -8,6 +8,8 @@ struct MealDraftMigrationTests {
         let name = "TrioCoreDataPersistentContainer"
         let modelDirectory = try #require(bundle.url(forResource: name, withExtension: "momd"))
         let original = try #require(NSManagedObjectModel(contentsOf: modelDirectory.appending(path: name + ".mom")))
+        #expect(original.entitiesByName["ConfirmedMealDraft"] == nil)
+        try #require(CoreDataStack.managedObjectModel.entitiesByName["ConfirmedMealDraft"] != nil)
         let file = URL.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: file, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: file) }

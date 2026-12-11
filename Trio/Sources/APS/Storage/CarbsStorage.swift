@@ -378,7 +378,11 @@ final class BaseCarbsStorage: CarbsStorage, Injectable {
 
     /// Kept independently of the editable/deletable meal family. Only a confirmed save inserts this UUID.
     private static func hasConfirmation(_ id: UUID, in context: NSManagedObjectContext) throws -> Bool {
-        let request = NSFetchRequest<NSManagedObject>(entityName: "ConfirmedMealDraft")
+        guard let entity = NSEntityDescription.entity(forEntityName: "ConfirmedMealDraft", in: context) else {
+            throw CoreDataError.fetchError(function: #function, file: #file)
+        }
+        let request = NSFetchRequest<NSManagedObject>()
+        request.entity = entity
         request.predicate = NSPredicate(format: "id == %@", id as CVarArg)
         request.fetchLimit = 1
         return try context.count(for: request) > 0
