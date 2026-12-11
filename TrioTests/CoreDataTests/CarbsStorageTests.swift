@@ -550,7 +550,7 @@ import Testing
         let writer = BaseCarbsStorage(resolver: container, contextProvider: { self.testContext })
         let json = """
         {"id":"86fb68e1-c64d-4117-8f9c-d2ef26792843","mealTime":"2025-12-10T12:00:00Z","name":"Fixture",
-        "items":[{"food":"Rice","portion":"1 bowl"}],"carbsGrams":30,"fatGrams":50,"proteinGrams":100}
+        "items":[{"food":"Fixture","portion":"1 bowl"}],"carbsGrams":30.25,"fatGrams":50.5,"proteinGrams":99.75}
         """
         let draft = try MealDraft(JSONDecoder().decode(DashboardMealDraft.self, from: Data(json.utf8)))
         #expect(try await !writer.hasSavedMealDraft(draft.id))
@@ -565,7 +565,8 @@ import Testing
         let rows = try await allStoredRows()
         #expect(rows.filter { !$0.isFPU }.count == 1)
         let root = try #require(rows.first { !$0.isFPU })
-        #expect(root.id == draft.id && root.protein == 100 && root.fat == 50 && root.carbs == 30)
+        #expect(root.id == draft.id && root.protein == 99.75 && root.fat == 50.5 && root.carbs == 30.25)
+        #expect(root.note == "Fixture · 1 bowl")
         #expect(rows.contains(where: \.isFPU) == useFPU)
         if useFPU { #expect(rows.allSatisfy { $0.fpuID != nil && $0.fpuID == root.fpuID }) }
 

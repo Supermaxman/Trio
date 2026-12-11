@@ -101,9 +101,10 @@ struct MealDraft: Identifiable, Codable, Equatable {
             throw MealDraftError.incomplete
         }
         let foods = items.map { [$0.food, $0.portion].compactMap { $0 }.joined(separator: " · ") }
+        let title = items.count == 1 && items[0].food == name ? [] : [name]
         return CarbsEntry(
             id: id.uuidString, createdAt: now, actualDate: date, carbs: carbs, fat: fat, protein: protein,
-            note: ([name] + foods + [note]).filter { !$0.isEmpty }.joined(separator: "\n"),
+            note: (title + foods + [note]).filter { !$0.isEmpty }.joined(separator: "\n"),
             enteredBy: CarbsEntry.local, isFPU: false,
             fpuID: settings.useFPUconversion && (fat > 0 || protein > 0) ? UUID().uuidString : nil
         )
