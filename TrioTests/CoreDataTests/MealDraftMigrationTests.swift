@@ -7,7 +7,7 @@ struct MealDraftMigrationTests {
         let bundle = Bundle(for: CoreDataStack.self)
         let name = "TrioCoreDataPersistentContainer"
         let modelDirectory = try #require(bundle.url(forResource: name, withExtension: "momd"))
-        let original = try #require(NSManagedObjectModel(contentsOf: modelDirectory.appending(path: name + ".mom")))
+        let original = try #require(NSManagedObjectModel(contentsOf: modelDirectory.appending(path: "BeforeMealDrafts.mom")))
         #expect(original.entitiesByName["ConfirmedMealDraft"] == nil)
         try #require(CoreDataStack.managedObjectModel.entitiesByName["ConfirmedMealDraft"] != nil)
         let file = URL.temporaryDirectory.appending(path: UUID().uuidString)

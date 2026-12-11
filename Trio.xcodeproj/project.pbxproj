@@ -223,8 +223,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		F3DCA0000000000000000003 /* TrioCoreDataPersistentContainer.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = TrioCoreDataPersistentContainer.xcdatamodel; sourceTree = "<group>"; };
-		F3DCA0000000000000000004 /* ReviewedMealDrafts.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = ReviewedMealDrafts.xcdatamodel; sourceTree = "<group>"; };
+		F3DCA0000000000000000003 /* BeforeMealDrafts.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = BeforeMealDrafts.xcdatamodel; sourceTree = "<group>"; };
+		F3DCA0000000000000000004 /* TrioCoreDataPersistentContainer.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = TrioCoreDataPersistentContainer.xcdatamodel; sourceTree = "<group>"; };
 		03B15F4A3077CD4B00DFEBE4 /* SyaiKit.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = SyaiKit.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		03B15F4C3077CD5400DFEBE4 /* SyaiKitUI.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = SyaiKitUI.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		3818AA45274C229000843DB3 /* LibreTransmitter */ = {isa = PBXFileReference; lastKnownFileType = folder; name = LibreTransmitter; path = Dependencies/LibreTransmitter; sourceTree = "<group>"; };
@@ -1671,10 +1671,10 @@
 		F3DCA0000000000000000002 /* TrioCoreDataPersistentContainer.xcdatamodeld */ = {
 			isa = XCVersionGroup;
 			children = (
-				F3DCA0000000000000000003 /* TrioCoreDataPersistentContainer.xcdatamodel */,
-				F3DCA0000000000000000004 /* ReviewedMealDrafts.xcdatamodel */,
+				F3DCA0000000000000000003 /* BeforeMealDrafts.xcdatamodel */,
+				F3DCA0000000000000000004 /* TrioCoreDataPersistentContainer.xcdatamodel */,
 			);
-			currentVersion = F3DCA0000000000000000004 /* ReviewedMealDrafts.xcdatamodel */;
+			currentVersion = F3DCA0000000000000000004 /* TrioCoreDataPersistentContainer.xcdatamodel */;
 			path = Model/TrioCoreDataPersistentContainer.xcdatamodeld;
 			sourceTree = "<group>";
 			versionGroupType = wrapper.xcdatamodel;
