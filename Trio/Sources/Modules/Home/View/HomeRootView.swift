@@ -33,6 +33,7 @@ extension Home {
         @State var pendingPump: PumpCatalogEntry?
         @State var pendingCGM: CGMCatalogEntry?
         @State var showSnoozeSheet: Bool = false
+        @AppStorage(MealDraftOrigin.setting) var mealDraftAddress = ""
         @State var showManualGlucose: Bool = false
         @State var showReleaseNotes: Bool = false
         @ObservedObject var releaseNotesService = ReleaseNotesService.shared
@@ -279,6 +280,11 @@ extension Home {
                 mainViewElements(geo)
                     // fixed zones bust beyond XXL; cap dashboard type size
                     .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let origin = MealDraftOrigin(mealDraftAddress) {
+                    MealDraftHomeBanner(origin: origin, resolver: resolver).id(origin.url)
+                }
             }
             // no inline text input here; a stale keyboard inset must never shrink the zone budget
             .ignoresSafeArea(.keyboard, edges: .bottom)

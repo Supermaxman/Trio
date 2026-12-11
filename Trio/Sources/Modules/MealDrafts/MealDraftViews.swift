@@ -1,0 +1,261 @@
+import SwiftUI
+import Swinject
+
+/// Use one writer per origin, including when a sheet remains mounted during a tab change.
+@MainActor private enum MealDraftInboxes {
+    static let active = NSMapTable<NSString, MealDraftInbox>.strongToWeakObjects()
+
+    static func inbox(for origin: MealDraftOrigin, resolver: Resolver) -> MealDraftInbox {
+        let key = origin.url.absoluteString as NSString
+        if let inbox = active.object(forKey: key) { return inbox }
+        let storage = resolver.resolve(CarbsStorage.self)!
+        let settings = resolver.resolve(SettingsManager.self)!
+        let inbox = MealDraftInbox(
+            file: MealDraftInbox.cacheFile(origin: origin), remote: MealDraftClient(origin: origin),
+            settings: { settings.settings }, save: storage.saveMealDraft, hasSaved: storage.hasSavedMealDraft
+        )
+        active.setObject(inbox, forKey: key)
+        return inbox
+    }
+}
+
+struct MealDraftConnectionView: View {
+    let resolver: Resolver
+    @AppStorage(MealDraftOrigin.setting) private var configured = ""
+    @State private var address = ""
+
+    var body: some View {
+        Form {
+            Section("Dashboard") {
+                TextField("Tailscale HTTPS address", text: $address)
+                    .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .privacySensitive()
+                Button(configured.isEmpty ? "Connect" : "Update address") {
+                    if let origin = MealDraftOrigin(address) { configured = origin.url.absoluteString }
+                }
+                .disabled(MealDraftOrigin(address) == nil || MealDraftOrigin(address)?.url.absoluteString == configured)
+                if !address.isEmpty, MealDraftOrigin(address) == nil {
+                    Text("Enter the dashboard’s HTTPS ts.net address without a path.").foregroundStyle(.secondary)
+                }
+            }
+            if let origin = MealDraftOrigin(configured) {
+                Section {
+                    MealDraftConnectionStatus(inbox: MealDraftInboxes.inbox(for: origin, resolver: resolver))
+                    Button("Disconnect", role: .destructive) { configured = ""; address = "" }
+                }
+            }
+        }
+        .navigationTitle("Meal drafts")
+        .onAppear { address = configured }
+    }
+}
+
+private struct MealDraftConnectionStatus: View {
+    @ObservedObject var inbox: MealDraftInbox
+    var body: some View {
+        if let message = inbox.message { Text(message).foregroundStyle(.secondary) }
+        Button("Refresh drafts") { Task { await inbox.refresh() } }
+    }
+}
+
+struct MealDraftHomeBanner: View {
+    @StateObject private var inbox: MealDraftInbox
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var showing = false
+
+    init(origin: MealDraftOrigin, resolver: Resolver) {
+        _inbox = StateObject(wrappedValue: MealDraftInboxes.inbox(for: origin, resolver: resolver))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if !inbox.pending.isEmpty || inbox.needsAttention {
+                Button { showing = true } label: {
+                    HStack {
+                        Image(systemName: "fork.knife").foregroundStyle(Color.loopYellow)
+                        if inbox.pending.count == 1 { Text("Review meal draft") }
+                        else if inbox.pending.isEmpty { Text("Check meal draft sync") }
+                        else { Text("Review meal drafts (\(inbox.pending.count))") }
+                        Spacer()
+                        Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal).frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            while !Task.isCancelled {
+                await inbox.refresh()
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+            }
+        }
+        .sheet(isPresented: $showing) { MealDraftList(inbox: inbox) }
+    }
+}
+
+private struct MealDraftList: View {
+    @ObservedObject var inbox: MealDraftInbox
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if !inbox.denied {
+                    ForEach(inbox.pending) { draft in
+                        NavigationLink(value: draft.id) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(draft.name.isEmpty ? String(localized: "Unnamed meal") : draft.name).font(.headline)
+                                if let date = draft.date {
+                                    Text(date.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                    if inbox.pending.isEmpty { Text("No meals to review").foregroundStyle(.secondary) }
+                    if inbox.hasConflict {
+                        Text("The dashboard has a different decision or no longer has this draft. Check Meals in History.")
+                    } else if inbox.hasUnsent {
+                        Text("Waiting to sync your decision.").foregroundStyle(.secondary)
+                    }
+                }
+                if let message = inbox.message { Text(message).foregroundStyle(.secondary) }
+                Button("Refresh drafts") { Task { await inbox.refresh() } }
+            }
+            .navigationDestination(for: UUID.self) { id in MealDraftReview(inbox: inbox, id: id) }
+            .navigationTitle("Meal drafts")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .privacySensitive()
+    }
+}
+
+struct MealDraftReview: View {
+    @ObservedObject var inbox: MealDraftInbox
+    let id: UUID
+    @State private var reviewed: MealDraft?
+    @State private var choosingTime = false
+    @State private var chosenTime = Date()
+    @Environment(\.dismiss) private var dismiss
+
+    /// Use the latest draft for every keystroke so independent text fields never overwrite each other.
+    private func field<Value>(_ path: WritableKeyPath<MealDraft, Value>, default fallback: Value) -> Binding<Value> {
+        Binding(
+            get: { inbox.draft(id)?[keyPath: path] ?? fallback },
+            set: {
+                guard var draft = inbox.draft(id) else { return }
+                reviewed = nil
+                draft[keyPath: path] = $0
+                inbox.edit(draft)
+            }
+        )
+    }
+
+    private func item(_ index: Int, _ path: WritableKeyPath<DashboardMealDraft.Item, String?>) -> Binding<String> {
+        Binding(get: {
+            guard let draft = inbox.draft(id), draft.items.indices.contains(index) else { return "" }
+            return draft.items[index][keyPath: path] ?? ""
+        }, set: {
+            guard var draft = inbox.draft(id), draft.items.indices.contains(index) else { return }
+            reviewed = nil
+            draft.items[index][keyPath: path] = $0
+            inbox.edit(draft)
+        })
+    }
+
+    private func grams(_ label: LocalizedStringKey, _ key: WritableKeyPath<MealDraft, String>) -> some View {
+        HStack {
+            Text(label)
+            Spacer()
+            TextField("Unknown", text: field(key, default: ""))
+                .accessibilityLabel(label).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+            Text("g").foregroundStyle(.secondary)
+        }
+    }
+
+    var body: some View {
+        Group {
+            if let draft = inbox.draft(id) {
+                let issue = draft.validationMessage(settings: inbox.mealSettings())
+                Form {
+                    Section("Meal") {
+                        TextField("Meal name", text: field(\.name, default: ""))
+                        if let date = draft.date {
+                            DatePicker("Meal time", selection: Binding(
+                                get: { date }, set: { field(\.date, default: nil).wrappedValue = $0 }
+                            ), in: ...max(Date(), date))
+                        } else {
+                            Button("Choose meal time") { chosenTime = Date(); choosingTime = true }
+                        }
+                    }
+                    Section("Foods and portions") {
+                        ForEach(draft.items.indices, id: \.self) { index in
+                            VStack(alignment: .leading, spacing: 6) {
+                                TextField("Food", text: item(index, \.food)).font(.headline)
+                                TextField("Portion eaten", text: item(index, \.portion)).font(.subheadline)
+                            }
+                        }
+                    }
+                    Section {
+                        grams("Carbs", \.carbs)
+                        grams("Protein", \.protein)
+                        grams("Fat", \.fat)
+                    } header: { Text("Estimated meal totals") } footer: {
+                        Text("Changing a portion leaves the grams unchanged. Adjust the totals for what you ate.")
+                    }
+                    Section {
+                        TextField("Note", text: field(\.note, default: ""), axis: .vertical)
+                        if !draft.assumptions.isEmpty || !draft.sources.isEmpty {
+                            DisclosureGroup("Assumptions and sources") {
+                                ForEach(draft.assumptions.indices, id: \.self) { Text(draft.assumptions[$0]) }
+                                ForEach(draft.sources.indices, id: \.self) { index in
+                                    let source = draft.sources[index]
+                                    if let url = source.webURL {
+                                        Link(destination: url) {
+                                            VStack(alignment: .leading) {
+                                                Text(source.title)
+                                                Text(url.host() ?? "").font(.caption)
+                                            }
+                                        }
+                                    } else { Text(source.title) }
+                                }
+                            }
+                        }
+                    }
+                    Section {
+                        Toggle("I reviewed the meal time, portions and totals", isOn: Binding(
+                            get: { reviewed == draft }, set: { reviewed = $0 ? draft : nil }
+                        )).disabled(issue != nil)
+                        if let issue { Text(issue).foregroundStyle(.secondary) }
+                        Button("Save meal") {
+                            guard let reviewed, reviewed == draft else { return }
+                            Task { await inbox.save(reviewed) }
+                        }.disabled(reviewed != draft || issue != nil)
+                        Button("Dismiss draft", role: .destructive) { Task { await inbox.dismiss(id) } }
+                    }
+                    if let message = inbox.message { Text(message).foregroundStyle(.secondary) }
+                }
+                .disabled(inbox.saving != nil)
+            } else {
+                Color.clear.onAppear { dismiss() }
+            }
+        }
+        .navigationTitle("Review meal").navigationBarTitleDisplayMode(.inline)
+        .scrollDismissesKeyboard(.interactively)
+        .sheet(isPresented: $choosingTime) {
+            NavigationStack {
+                DatePicker("Meal time", selection: $chosenTime, in: ...Date())
+                    .datePickerStyle(.graphical).padding()
+                    .navigationTitle("Meal time").navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { choosingTime = false } }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Use this time") { field(\.date, default: nil).wrappedValue = chosenTime; choosingTime = false }
+                        }
+                    }
+            }
+            .presentationDetents([.medium, .large])
+        }
+    }
+}

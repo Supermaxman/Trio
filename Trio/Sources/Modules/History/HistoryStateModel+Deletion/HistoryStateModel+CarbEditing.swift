@@ -32,7 +32,7 @@ extension History.StateModel {
                     note: newNote,
                     enteredBy: CarbsEntry.local,
                     isFPU: false,
-                    fpuID: newFat > 0 || newProtein > 0 ? UUID().uuidString : nil
+                    fpuID: settingsManager.settings.useFPUconversion && (newFat > 0 || newProtein > 0) ? UUID().uuidString : nil
                 )
 
                 _ = try await carbEntryMutationService.replaceMeal(rootObjectID: treatmentObjectID, with: newEntry)

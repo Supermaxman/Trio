@@ -145,7 +145,7 @@ struct CarbEntryEditorView: View {
                         )
                     }
 
-                    if state.settingsManager.settings.useFPUconversion {
+                    if state.settingsManager.settings.useFPUconversion || carbEntry.fat > 0 || carbEntry.protein > 0 {
                         HStack {
                             Text("Fat")
                             TextFieldWithToolBar(
