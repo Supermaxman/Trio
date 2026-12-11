@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		F3DCA0000000000000000001 /* TrioCoreDataPersistentContainer.xcdatamodeld in Sources */ = {isa = PBXBuildFile; fileRef = F3DCA0000000000000000002 /* TrioCoreDataPersistentContainer.xcdatamodeld */; };
 		03B15F4B3077CD4B00DFEBE4 /* SyaiKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 03B15F4A3077CD4B00DFEBE4 /* SyaiKit.framework */; };
 		03B15F4D3077CD5400DFEBE4 /* SyaiKitUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 03B15F4C3077CD5400DFEBE4 /* SyaiKitUI.framework */; };
 		03B15F4E3077CD6100DFEBE4 /* SyaiKitUI.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 03B15F4C3077CD5400DFEBE4 /* SyaiKitUI.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
@@ -222,6 +223,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		F3DCA0000000000000000003 /* BeforeMealDrafts.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = BeforeMealDrafts.xcdatamodel; sourceTree = "<group>"; };
+		F3DCA0000000000000000004 /* TrioCoreDataPersistentContainer.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = TrioCoreDataPersistentContainer.xcdatamodel; sourceTree = "<group>"; };
 		03B15F4A3077CD4B00DFEBE4 /* SyaiKit.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = SyaiKit.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		03B15F4C3077CD5400DFEBE4 /* SyaiKitUI.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = SyaiKitUI.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		3818AA45274C229000843DB3 /* LibreTransmitter */ = {isa = PBXFileReference; lastKnownFileType = folder; name = LibreTransmitter; path = Dependencies/LibreTransmitter; sourceTree = "<group>"; };
@@ -364,6 +367,7 @@
 			membershipExceptions = (
 				"Classes+Properties/ContactTrickEntryStored+CoreDataClass.swift",
 				"Classes+Properties/ContactTrickEntryStored+CoreDataProperties.swift",
+				TrioCoreDataPersistentContainer.xcdatamodeld,
 			);
 			target = 388E595725AD948C0019842D /* Trio */;
 		};
@@ -588,6 +592,7 @@
 				192F0FF5276AC36D0085BE4D /* Recovered References */,
 				3E1D6DF130B38609009336E6 /* LiveActivity */,
 				3E1D6D9530B385F1009336E6 /* Model */,
+				F3DCA0000000000000000002 /* TrioCoreDataPersistentContainer.xcdatamodeld */,
 				3E1D6A0A30B38579009336E6 /* Trio */,
 				3E1D5E4830B38484009336E6 /* Trio Watch App */,
 				3E1D5E2C30B38482009336E6 /* Trio Watch App Extension */,
@@ -981,6 +986,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				6EADD581738D64431902AC0A /* (null) in Sources */,
+				F3DCA0000000000000000001 /* TrioCoreDataPersistentContainer.xcdatamodeld in Sources */,
 				B7C465E9472624D8A2BE2A6A /* (null) in Sources */,
 				320D030F724170A637F06D50 /* (null) in Sources */,
 			);
@@ -1660,6 +1666,20 @@
 			defaultConfigurationName = Debug;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCVersionGroup section */
+		F3DCA0000000000000000002 /* TrioCoreDataPersistentContainer.xcdatamodeld */ = {
+			isa = XCVersionGroup;
+			children = (
+				F3DCA0000000000000000003 /* BeforeMealDrafts.xcdatamodel */,
+				F3DCA0000000000000000004 /* TrioCoreDataPersistentContainer.xcdatamodel */,
+			);
+			currentVersion = F3DCA0000000000000000004 /* TrioCoreDataPersistentContainer.xcdatamodel */;
+			path = Model/TrioCoreDataPersistentContainer.xcdatamodeld;
+			sourceTree = "<group>";
+			versionGroupType = wrapper.xcdatamodel;
+		};
+/* End XCVersionGroup section */
 
 /* Begin XCLocalSwiftPackageReference section */
 		5E12FE112EBC0000000000B0 /* XCLocalSwiftPackageReference "RoundWhiteDiscKit" */ = {

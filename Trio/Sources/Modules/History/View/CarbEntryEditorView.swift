@@ -44,7 +44,9 @@ struct CarbEntryEditorView: View {
         let formatter = NumberFormatter()
         formatter.numberStyle = .decimal
         formatter.maximumIntegerDigits = 3
-        formatter.maximumFractionDigits = 0
+        // A reviewed meal can contain up to ten fractional digits (e.g. 0.125 g).
+        formatter.maximumFractionDigits = 10
+        formatter.usesGroupingSeparator = false
         return formatter
     }
 
@@ -123,7 +125,7 @@ struct CarbEntryEditorView: View {
             )
             .containerRelativeFrame(.horizontal) { width, _ in width * 0.9 }
             .frame(height: 40)
-            .disabled(isButtonDisabled)
+            .disabled(isButtonDisabled || limitExceeded)
             .background(buttonBackgroundColor)
             .tint(.white)
             .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -139,19 +141,17 @@ struct CarbEntryEditorView: View {
                         TextFieldWithToolBar(
                             text: $editedCarbs,
                             placeholder: "0",
-                            keyboardType: .numberPad,
                             numberFormatter: mealFormatter,
                             unitsText: String(localized: "g", comment: "Units for carbs")
                         )
                     }
 
-                    if state.settingsManager.settings.useFPUconversion {
+                    if state.settingsManager.settings.useFPUconversion || carbEntry.fat > 0 || carbEntry.protein > 0 {
                         HStack {
                             Text("Fat")
                             TextFieldWithToolBar(
                                 text: $editedFat,
                                 placeholder: "0",
-                                keyboardType: .numberPad,
                                 numberFormatter: mealFormatter,
                                 unitsText: String(localized: "g", comment: "Units for carbs")
                             )
@@ -162,7 +162,6 @@ struct CarbEntryEditorView: View {
                             TextFieldWithToolBar(
                                 text: $editedProtein,
                                 placeholder: "0",
-                                keyboardType: .numberPad,
                                 numberFormatter: mealFormatter,
                                 unitsText: String(localized: "g", comment: "Units for carbs")
                             )
@@ -171,7 +170,7 @@ struct CarbEntryEditorView: View {
 
                     HStack {
                         Image(systemName: "square.and.pencil")
-                        TextFieldWithToolBarString(text: $editedNote, placeholder: String(localized: "Note..."), maxLength: 25)
+                        TextFieldWithToolBarString(text: $editedNote, placeholder: String(localized: "Note..."))
                     }
                 }.listRowBackground(Color.chart)
 

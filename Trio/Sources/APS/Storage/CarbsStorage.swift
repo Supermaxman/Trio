@@ -14,6 +14,8 @@ protocol CarbsStorage {
     func storeCarbs(_ carbs: [CarbsEntry], areFetchedFromRemote: Bool, nightscoutSiteURL: String?) async throws
     /// Builds a single, real, locally-entered carb entry ready to pass to `storeCarbs`.
     func makeCarbEntry(carbs: Decimal, date: Date) -> CarbsEntry
+    func hasSavedMealDraft(_ id: UUID) async throws -> Bool
+    func saveMealDraft(_ draft: MealDraft) async throws
     /// Swaps a stored meal in one Core Data transaction.
     func replaceCarbs(_ treatmentObjectID: NSManagedObjectID, with entry: CarbsEntry) async throws
     func deleteCarbsEntryStored(_ treatmentObjectID: NSManagedObjectID) async
@@ -374,13 +376,63 @@ final class BaseCarbsStorage: CarbsStorage, Injectable {
         // do NOT set Health and Tidepool flags to ensure they will NOT be uploaded
     }
 
+    /// Kept independently of the editable/deletable meal family. Only a confirmed save inserts this UUID.
+    private static func hasConfirmation(_ id: UUID, in context: NSManagedObjectContext) throws -> Bool {
+        guard let entity = NSEntityDescription.entity(forEntityName: "ConfirmedMealDraft", in: context) else {
+            throw CoreDataError.fetchError(function: #function, file: #file)
+        }
+        let request = NSFetchRequest<NSManagedObject>()
+        request.entity = entity
+        request.predicate = NSPredicate(format: "id == %@", id as CVarArg)
+        request.fetchLimit = 1
+        return try context.count(for: request) > 0
+    }
+
+    func hasSavedMealDraft(_ id: UUID) async throws -> Bool {
+        let context = makeContext()
+        return try await context.perform { try Self.hasConfirmation(id, in: context) }
+    }
+
+    /// Commit the native meal, its configured FPU rows, and the durable confirmation together.
+    func saveMealDraft(_ draft: MealDraft) async throws {
+        let context = makeContext()
+        let inserted = try await context.perform {
+            if try Self.hasConfirmation(draft.id, in: context) { return false }
+
+            let existing = CarbEntryStored.fetchRequest()
+            existing.predicate = NSPredicate(format: "id == %@ OR fpuID == %@", draft.id as CVarArg, draft.id as CVarArg)
+            guard try context.count(for: existing) == 0 else { throw MealDraftError.idCollision }
+
+            let entry = try draft.reviewedEntry(settings: self.settings.settings, now: Date())
+            // A concurrent save losing the unique-id race must roll back its entire family.
+            context.mergePolicy = NSErrorMergePolicy
+            do {
+                let confirmation = NSEntityDescription.insertNewObject(forEntityName: "ConfirmedMealDraft", into: context)
+                confirmation.setValue(draft.id, forKey: "id")
+                self.insertCarbEntry(entry, into: context, areFetchedFromRemote: false)
+                if entry.fpuID != nil, let fat = entry.fat, let protein = entry.protein {
+                    let (equivalents, _) = self.processFPU(
+                        entries: [entry], fat: fat, protein: protein, createdAt: entry.createdAt, actualDate: entry.actualDate
+                    )
+                    for row in equivalents { self.insertCarbEquivalent(row, into: context) }
+                }
+                try context.save()
+                return true
+            } catch {
+                context.rollback()
+                throw error
+            }
+        }
+        if inserted { updateSubject.send(()) }
+    }
+
     /// Replaces a stored meal, together with any carb equivalents sharing its `fpuID`.
     ///
     /// The deletes and the inserts go through the same context and are committed by a single `save()`.
     /// A failure therefore leaves the old meal in place rather than deleting it without a replacement.
     func replaceCarbs(_ treatmentObjectID: NSManagedObjectID, with entry: CarbsEntry) async throws {
         var carbEquivalents: [CarbsEntry] = []
-        if let fat = entry.fat, let protein = entry.protein, fat > 0 || protein > 0 {
+        if entry.fpuID != nil, let fat = entry.fat, let protein = entry.protein, fat > 0 || protein > 0 {
             (carbEquivalents, _) = processFPU(
                 entries: [entry],
                 fat: fat,

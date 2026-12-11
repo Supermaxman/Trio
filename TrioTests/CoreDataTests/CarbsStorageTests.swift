@@ -1,3 +1,4 @@
+import enum LoopKit.InsulinType
 import CoreData
 import Foundation
 import Swinject
@@ -538,6 +539,50 @@ import Testing
         #expect(children.allSatisfy { $0.id == fpuID && $0.fpuID == fpuID })
     }
 
+    @Test("A reviewed draft survives edit, deletion and duplicate confirmation", arguments: [false, true])
+    func reviewedMealRemainsConfirmed(useFPU: Bool) async throws {
+        let settings = DraftTestSettings()
+        settings.settings.useFPUconversion = useFPU
+        let container = Container()
+        container.register(SettingsManager.self) { _ in settings }
+        container.register(FileStorage.self) { _ in self.resolver.resolve(FileStorage.self)! }
+        container.register(Broadcaster.self) { _ in self.resolver.resolve(Broadcaster.self)! }
+        let writer = BaseCarbsStorage(resolver: container, contextProvider: { self.testContext })
+        let json = """
+        {"id":"86fb68e1-c64d-4117-8f9c-d2ef26792843","mealTime":"2025-12-10T12:00:00Z","name":"Fixture",
+        "items":[{"food":"Fixture","portion":"1 bowl"}],"carbsGrams":30.25,"fatGrams":50.5,"proteinGrams":99.75}
+        """
+        let draft = try MealDraft(JSONDecoder().decode(DashboardMealDraft.self, from: Data(json.utf8)))
+        #expect(try await !writer.hasSavedMealDraft(draft.id))
+        let commits = SaveCounter()
+        let observer = NotificationCenter.default.addObserver(
+            forName: .NSManagedObjectContextDidSave, object: testContext, queue: nil
+        ) { _ in commits.increment() }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        try await writer.saveMealDraft(draft)
+        try await writer.saveMealDraft(draft)
+        #expect(commits.count == 1)
+        let rows = try await allStoredRows()
+        #expect(rows.filter { !$0.isFPU }.count == 1)
+        let root = try #require(rows.first { !$0.isFPU })
+        #expect(root.id == draft.id && root.protein == 99.75 && root.fat == 50.5 && root.carbs == 30.25)
+        #expect(root.note == "Fixture · 1 bowl")
+        #expect(rows.contains(where: \.isFPU) == useFPU)
+        if useFPU { #expect(rows.allSatisfy { $0.fpuID != nil && $0.fpuID == root.fpuID }) }
+
+        let replacement = CarbsEntry(id: UUID().uuidString, createdAt: Date(), actualDate: Date(), carbs: 11,
+                                     fat: 5, protein: 7, note: "Edited meal", enteredBy: CarbsEntry.local, isFPU: false, fpuID: nil)
+        try await writer.replaceCarbs(root.objectID, with: replacement)
+        let edited = try #require(try await allStoredRows().first)
+        #expect(edited.note == "Edited meal")
+        try await writer.saveMealDraft(draft)
+        #expect(try await allStoredRows().count == 1)
+        await writer.deleteCarbsEntryStored(edited.objectID)
+        try await writer.saveMealDraft(draft)
+        #expect(try await allStoredRows().isEmpty)
+        #expect(try await writer.hasSavedMealDraft(draft.id))
+    }
+
     // MARK: - replaceCarbs
 
     private func allStoredRows() async throws -> [CarbEntryStored] {
@@ -686,4 +731,11 @@ private final class SaveCounter: @unchecked Sendable {
         defer { lock.unlock() }
         return value
     }
+}
+
+private final class DraftTestSettings: SettingsManager {
+    var settings = TrioSettings()
+    var preferences = Preferences()
+    var pumpSettings: PumpSettings { fatalError("Meal capture must never read pump settings") }
+    func updateInsulinCurve(_: InsulinType?) { Issue.record("Meal capture must never update insulin settings") }
 }

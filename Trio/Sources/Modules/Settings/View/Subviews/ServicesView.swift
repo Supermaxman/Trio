@@ -24,6 +24,7 @@ struct ServicesView: BaseView {
                 content: {
                     Text("Nightscout").navigationLink(to: .nighscoutConfig, from: self)
                     Text("Tidepool").navigationLink(to: .tidepoolConfig, from: self)
+                    NavigationLink("Meal drafts") { MealDraftConnectionView(resolver: resolver) }
                     if HKHealthStore.isHealthDataAvailable() {
                         Text("Apple Health").navigationLink(to: .healthkit, from: self)
                     }
