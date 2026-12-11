@@ -39,9 +39,12 @@ struct MealDraftConnectionView: View {
                 }
             }
             if let origin = MealDraftOrigin(configured) {
+                let inbox = MealDraftInboxes.inbox(for: origin, resolver: resolver)
                 Section {
-                    MealDraftConnectionStatus(inbox: MealDraftInboxes.inbox(for: origin, resolver: resolver))
+                    MealDraftRefreshButton(inbox: inbox)
                     Button("Disconnect", role: .destructive) { configured = ""; address = "" }
+                } footer: {
+                    MealDraftConnectionStatus(inbox: inbox)
                 }
             }
         }
@@ -54,7 +57,6 @@ private struct MealDraftConnectionStatus: View {
     @ObservedObject var inbox: MealDraftInbox
     var body: some View {
         if let message = inbox.message { Text(message).foregroundStyle(.secondary) }
-        MealDraftRefreshButton(inbox: inbox)
     }
 }
 
@@ -134,6 +136,9 @@ private struct MealDraftList: View {
                         }
                     }
                     if inbox.pending.isEmpty { Text("No meals to review").foregroundStyle(.secondary) }
+                }
+                MealDraftRefreshButton(inbox: inbox)
+                if !inbox.denied {
                     if inbox.hasConflict {
                         Text("The dashboard has a different decision or no longer has this draft. Check Meals in History.")
                     } else if inbox.hasUnsent {
@@ -141,7 +146,6 @@ private struct MealDraftList: View {
                     }
                 }
                 if let message = inbox.message { Text(message).foregroundStyle(.secondary) }
-                MealDraftRefreshButton(inbox: inbox)
             }
             .navigationDestination(for: UUID.self) { id in MealDraftReview(inbox: inbox, id: id) }
             .navigationTitle("Meal drafts")
@@ -199,6 +203,25 @@ struct MealDraftReview: View {
         }
     }
 
+    private func mealTime(_ date: Date?) -> some View {
+        // Give the unknown-time action the picker's native size, including at larger text sizes.
+        ZStack(alignment: .leading) {
+            DatePicker("Meal time", selection: Binding(
+                get: { date ?? chosenTime },
+                set: { newDate in
+                    guard date != nil else { return }
+                    field(\.date, default: nil).wrappedValue = newDate
+                }
+            ), in: ...max(Date(), date ?? chosenTime))
+                .opacity(date == nil ? 0 : 1)
+                .accessibilityHidden(date == nil)
+                .allowsHitTesting(date != nil)
+            if date == nil {
+                Button("Choose meal time") { chosenTime = Date(); choosingTime = true }
+            }
+        }
+    }
+
     var body: some View {
         Group {
             if let draft = inbox.draft(id) {
@@ -207,13 +230,7 @@ struct MealDraftReview: View {
                     Section("Meal") {
                         TextField("Meal name", text: field(\.name, default: ""))
                             .focused($focusedField, equals: .text(\.name))
-                        if let date = draft.date {
-                            DatePicker("Meal time", selection: Binding(
-                                get: { date }, set: { field(\.date, default: nil).wrappedValue = $0 }
-                            ), in: ...max(Date(), date))
-                        } else {
-                            Button("Choose meal time") { chosenTime = Date(); choosingTime = true }
-                        }
+                        mealTime(draft.date)
                     }
                     Section("Foods and portions") {
                         ForEach(draft.items.indices, id: \.self) { index in
@@ -261,10 +278,13 @@ struct MealDraftReview: View {
                             UIApplication.shared.endEditing()
                             reviewed = draft
                         }.disabled(issue != nil)
-                        if let issue { Text(issue).foregroundStyle(.secondary) }
                         Button("Dismiss draft", role: .destructive) { Task { await inbox.dismiss(id) } }
+                    } footer: {
+                        VStack(alignment: .leading) {
+                            if let message = inbox.message { Text(message) }
+                            if let issue { Text(issue) }
+                        }
                     }
-                    if let message = inbox.message { Text(message).foregroundStyle(.secondary) }
                 }
                 .disabled(inbox.saving != nil)
             } else {
