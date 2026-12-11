@@ -54,7 +54,27 @@ private struct MealDraftConnectionStatus: View {
     @ObservedObject var inbox: MealDraftInbox
     var body: some View {
         if let message = inbox.message { Text(message).foregroundStyle(.secondary) }
-        Button("Refresh drafts") { Task { await inbox.refresh() } }
+        MealDraftRefreshButton(inbox: inbox)
+    }
+}
+
+private struct MealDraftRefreshButton: View {
+    @ObservedObject var inbox: MealDraftInbox
+
+    var body: some View {
+        Button {
+            Task { await inbox.refresh() }
+        } label: {
+            HStack {
+                Text("Refresh drafts")
+                Spacer()
+                if inbox.refreshing {
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                }
+            }
+        }
+        .disabled(inbox.refreshing)
+        .accessibilityValue(inbox.refreshing ? Text("Refreshing") : Text(""))
     }
 }
 
@@ -121,7 +141,7 @@ private struct MealDraftList: View {
                     }
                 }
                 if let message = inbox.message { Text(message).foregroundStyle(.secondary) }
-                Button("Refresh drafts") { Task { await inbox.refresh() } }
+                MealDraftRefreshButton(inbox: inbox)
             }
             .navigationDestination(for: UUID.self) { id in MealDraftReview(inbox: inbox, id: id) }
             .navigationTitle("Meal drafts")
@@ -132,11 +152,17 @@ private struct MealDraftList: View {
 }
 
 struct MealDraftReview: View {
+    private enum Field: Hashable {
+        case text(WritableKeyPath<MealDraft, String>)
+        case food(Int), portion(Int)
+    }
+
     @ObservedObject var inbox: MealDraftInbox
     let id: UUID
     @State private var reviewed: MealDraft?
     @State private var choosingTime = false
     @State private var chosenTime = Date()
+    @FocusState private var focusedField: Field?
     @Environment(\.dismiss) private var dismiss
 
     /// Use the latest draft for every keystroke so independent text fields never overwrite each other.
@@ -167,6 +193,7 @@ struct MealDraftReview: View {
             Text(label)
             Spacer()
             TextField("Unknown", text: field(key, default: ""))
+                .focused($focusedField, equals: .text(key))
                 .accessibilityLabel(label).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
             Text("g").foregroundStyle(.secondary)
         }
@@ -179,6 +206,7 @@ struct MealDraftReview: View {
                 Form {
                     Section("Meal") {
                         TextField("Meal name", text: field(\.name, default: ""))
+                            .focused($focusedField, equals: .text(\.name))
                         if let date = draft.date {
                             DatePicker("Meal time", selection: Binding(
                                 get: { date }, set: { field(\.date, default: nil).wrappedValue = $0 }
@@ -191,7 +219,11 @@ struct MealDraftReview: View {
                         ForEach(draft.items.indices, id: \.self) { index in
                             VStack(alignment: .leading, spacing: 6) {
                                 TextField("Food", text: item(index, \.food)).font(.headline)
+                                    .focused($focusedField, equals: .food(index))
+                                    .accessibilityLabel("Food")
                                 TextField("Portion eaten", text: item(index, \.portion)).font(.subheadline)
+                                    .focused($focusedField, equals: .portion(index))
+                                    .accessibilityLabel("Portion eaten")
                             }
                         }
                     }
@@ -204,6 +236,9 @@ struct MealDraftReview: View {
                     }
                     Section {
                         TextField("Note", text: field(\.note, default: ""), axis: .vertical)
+                            .focused($focusedField, equals: .text(\.note))
+                            .accessibilityLabel("Note")
+                            .accessibilityIdentifier("mealDraftNote")
                         if !draft.assumptions.isEmpty || !draft.sources.isEmpty {
                             DisclosureGroup("Assumptions and sources") {
                                 ForEach(draft.assumptions.indices, id: \.self) { Text(draft.assumptions[$0]) }
@@ -239,12 +274,13 @@ struct MealDraftReview: View {
         .navigationTitle("Review meal").navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.interactively)
         .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button { UIApplication.shared.endEditing() } label: {
-                    Image(systemName: "keyboard.chevron.compact.down")
+            if focusedField != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { focusedField = nil } label: {
+                        Image(systemName: "keyboard.chevron.compact.down")
+                    }
+                    .accessibilityLabel("Dismiss keyboard")
                 }
-                .accessibilityLabel("Dismiss keyboard")
             }
         }
         .alert(
@@ -261,15 +297,19 @@ struct MealDraftReview: View {
         }
         .sheet(isPresented: $choosingTime) {
             NavigationStack {
-                DatePicker("Meal time", selection: $chosenTime, in: ...Date())
-                    .datePickerStyle(.graphical).padding()
-                    .navigationTitle("Meal time").navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { choosingTime = false } }
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Use this time") { field(\.date, default: nil).wrappedValue = chosenTime; choosingTime = false }
-                        }
+                Form {
+                    DatePicker("Date", selection: $chosenTime, in: ...Date(), displayedComponents: .date)
+                    DatePicker("Time", selection: $chosenTime, in: ...Date(), displayedComponents: .hourAndMinute)
+                        .accessibilityIdentifier("mealDraftTime")
+                }
+                .datePickerStyle(.compact)
+                .navigationTitle("Meal time").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { choosingTime = false } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Use this time") { field(\.date, default: nil).wrappedValue = chosenTime; choosingTime = false }
                     }
+                }
             }
             .presentationDetents([.medium, .large])
         }

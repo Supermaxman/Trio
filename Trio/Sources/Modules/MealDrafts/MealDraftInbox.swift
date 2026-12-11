@@ -26,7 +26,7 @@ import Foundation
     @Published private(set) var message: String?
     @Published private(set) var saving: UUID?
     @Published private(set) var denied = false
-    private var refreshing = false
+    @Published private(set) var refreshing = false
     private var loaded = false
     private let file: URL
     private let remote: MealDraftRemote
