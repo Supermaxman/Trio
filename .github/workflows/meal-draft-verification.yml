@@ -1,0 +1,108 @@
+name: Meal draft iPhone walkthrough
+on:
+  push:
+    branches: [proof/per-85-meal-drafts]
+permissions:
+  contents: read
+jobs:
+  walkthrough:
+    runs-on: xcode-27
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+          submodules: recursive
+          persist-credentials: false
+      - name: Prepare disposable iPhone
+        id: prepare
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo xcode-select -s /Applications/Xcode_27.0.app/Contents/Developer
+          sim=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | contains("SimRuntime.iOS-27")) | .value[] | select(.name == "iPhone 17")][0].udid // empty')
+          test -n "$sim"
+          echo "SIM=$sim" >> "$GITHUB_ENV"
+          echo "product=$(git rev-parse HEAD^1)" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/evidence"
+          xcrun simctl boot "$sim"
+          xcrun simctl bootstatus "$sim" -b
+          xcrun simctl status_bar "$sim" override --time "9:41" --batteryState charged --batteryLevel 100
+      - name: Verify the unmodified app and migration on synthetic storage
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash .proof/build.sh test
+          xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/MealTests.xcresult" > "$RUNNER_TEMP/evidence/test-summary.json"
+          jq -e '.passedTests >= 35 and .failedTests == 0 and .skippedTests == 0' "$RUNNER_TEMP/evidence/test-summary.json"
+      - name: Restore synthetic simulator build
+        id: previous
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/meal-draft-simulator.zip
+          key: per85-iphone27-app-v1-${{ steps.prepare.outputs.product }}-${{ hashFiles('.proof/Fixture.swift', '.proof/build.sh') }}
+      - name: Build walkthrough app with synthetic dashboard transport
+        if: steps.previous.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp .proof/Fixture.swift Trio/Sources/Modules/MealDrafts/
+          sed -i '' 's/remote: MealDraftClient(origin: origin),/remote: WalkthroughMeals.shared,/' Trio/Sources/Modules/MealDrafts/MealDraftViews.swift
+          sed -i '' '/        deferredInitialization()/i\
+                  if ProcessInfo.processInfo.arguments.contains("-SyntheticDraftWalkthrough") {\
+                      UserDefaults.standard.set("https://dashboard.example.ts.net", forKey: MealDraftOrigin.setting)\
+                      onboardingManager.completeOnboarding()\
+                  }
+          ' Trio/Sources/Application/TrioApp.swift
+          grep -q 'remote: WalkthroughMeals.shared' Trio/Sources/Modules/MealDrafts/MealDraftViews.swift
+          bash .proof/build.sh build-for-testing
+          app="$RUNNER_TEMP/MealBuild/Build/Products/Debug-iphonesimulator/Trio.app"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/meal-draft-simulator.zip"
+      - name: Save simulator build for walkthrough retries
+        if: steps.previous.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/meal-draft-simulator.zip
+          key: per85-iphone27-app-v1-${{ steps.prepare.outputs.product }}-${{ hashFiles('.proof/Fixture.swift', '.proof/build.sh') }}
+      - name: Install and prepare UI test driver
+        shell: bash
+        run: |
+          set -euo pipefail
+          ditto -x -k "$RUNNER_TEMP/meal-draft-simulator.zip" "$RUNNER_TEMP/FixtureApp"
+          xcrun simctl install "$SIM" "$RUNNER_TEMP/FixtureApp/Trio.app"
+          command -v xcodegen || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          cd .proof
+          xcodegen generate
+          xcodebuild build-for-testing -project DraftWalkthrough.xcodeproj -scheme Capture -destination "platform=iOS Simulator,id=$SIM" -derivedDataPath "$RUNNER_TEMP/DriverBuild" -quiet
+      - name: Record native meal review
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd .proof
+          date +%s > "$RUNNER_TEMP/evidence/video-start.txt"
+          xcrun simctl io "$SIM" recordVideo --codec=h264 "$RUNNER_TEMP/evidence/walkthrough.mp4" > "$RUNNER_TEMP/video.log" 2>&1 &
+          recorder=$!
+          trap 'kill -INT "$recorder" 2>/dev/null || true; wait "$recorder" || true' EXIT
+          xcodebuild test-without-building -project DraftWalkthrough.xcodeproj -scheme Capture -destination "platform=iOS Simulator,id=$SIM" -derivedDataPath "$RUNNER_TEMP/DriverBuild" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/Walkthrough.xcresult"
+      - name: Collect screenshots, tap locations and test results
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/evidence"
+          if [ -n "${SIM:-}" ]; then
+            find "$HOME/Library/Developer/CoreSimulator/Devices/$SIM/data/Containers" -type f -name 'per85-*' -exec cp -p {} "$RUNNER_TEMP/evidence/" \;
+          fi
+          if [ -d "$RUNNER_TEMP/MealTests.xcresult" ]; then
+            xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/MealTests.xcresult" > "$RUNNER_TEMP/evidence/test-summary.json"
+          fi
+          if [ -d "$RUNNER_TEMP/Walkthrough.xcresult" ]; then
+            xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/Walkthrough.xcresult" > "$RUNNER_TEMP/evidence/walkthrough-summary.json"
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Walkthrough.xcresult" --output-path "$RUNNER_TEMP/evidence/attachments"
+          fi
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: synthetic-iphone
+          path: ${{ runner.temp }}/evidence
+          retention-days: 2
