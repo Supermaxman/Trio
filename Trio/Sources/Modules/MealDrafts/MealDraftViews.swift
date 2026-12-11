@@ -209,10 +209,10 @@ struct MealDraftReview: View {
                         if !draft.assumptions.isEmpty || !draft.sources.isEmpty {
                             DisclosureGroup("Assumptions and sources") {
                                 ForEach(draft.assumptions.indices, id: \.self) { Text(draft.assumptions[$0]) }
-                                ForEach(draft.sources.indices, id: \.self) { index in
+                                ForEach(0 ..< draft.sources.count, id: \.self) { index in
                                     let source = draft.sources[index]
                                     if let url = source.webURL {
-                                        Link(destination: url) {
+                                        SwiftUI.Link(destination: url) {
                                             VStack(alignment: .leading) {
                                                 Text(source.title)
                                                 Text(url.host() ?? "").font(.caption)
