@@ -1,0 +1,20 @@
+import Foundation
+
+/// Compiled only by the disposable walkthrough branch on a fresh simulator.
+actor WalkthroughMeals: MealDraftRemote {
+    static let shared = WalkthroughMeals()
+    private var resolved = Set<UUID>()
+    func pending() -> [DashboardMealDraft] {
+        let time = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-900))
+        return [
+            DashboardMealDraft(id: UUID(uuidString: "a8cc404d-830d-474c-92ec-febfc37569d5")!, mealTime: time, name: "Rice bowl",
+                               items: [.init(food: "Brown rice", portion: "1 cup"), .init(food: "Peas", portion: "¼ cup")],
+                               carbsGrams: 42, proteinGrams: nil, fatGrams: 4,
+                               assumptions: ["Rice measured after cooking."], sources: [.init(title: "Serving label", url: "https://example.org/label")]),
+            DashboardMealDraft(id: UUID(uuidString: "0b94d846-9340-448a-918c-a9656e138c39")!, mealTime: time, name: "Fruit cup",
+                               items: [.init(food: "Melon", portion: "1 cup")], carbsGrams: 14, proteinGrams: 1, fatGrams: 0,
+                               assumptions: [], sources: [])
+        ].filter { !resolved.contains($0.id) }
+    }
+    func resolve(_ id: UUID, as _: MealDraftOutcome) { resolved.insert(id) }
+}
