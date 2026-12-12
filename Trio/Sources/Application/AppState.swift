@@ -4,6 +4,9 @@ import SwiftUI
 import UIKit
 
 @Observable class AppState {
+    // A URL can arrive before the Home tabs exist.
+    var mealDraftRoute: MealDraftRoute?
+
     func trioBackgroundColor(for colorScheme: ColorScheme) -> LinearGradient {
         colorScheme == .dark
             ? LinearGradient(

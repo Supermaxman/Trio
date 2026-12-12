@@ -82,17 +82,18 @@ private struct MealDraftRefreshButton: View {
 
 struct MealDraftHomeBanner: View {
     @StateObject private var inbox: MealDraftInbox
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var showing = false
+    @Environment(AppState.self) private var appState
+    let origin: MealDraftOrigin
 
     init(origin: MealDraftOrigin, resolver: Resolver) {
+        self.origin = origin
         _inbox = StateObject(wrappedValue: MealDraftInboxes.inbox(for: origin, resolver: resolver))
     }
 
     var body: some View {
         VStack(spacing: 0) {
             if !inbox.pending.isEmpty || inbox.needsAttention {
-                Button { showing = true } label: {
+                Button { appState.mealDraftRoute = MealDraftRoute(inbox: origin) } label: {
                     HStack {
                         Image(systemName: "fork.knife").foregroundStyle(Color.loopYellow)
                         if inbox.pending.count == 1 { Text("Review meal draft") }
@@ -106,14 +107,103 @@ struct MealDraftHomeBanner: View {
                 .buttonStyle(.plain)
             }
         }
-        .task(id: scenePhase) {
-            guard scenePhase == .active else { return }
-            while !Task.isCancelled {
-                await inbox.refresh()
-                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+    }
+}
+
+/// Present above the tabs so a link also works from History or Settings without resetting the tab.
+struct MealDraftPresenter: ViewModifier {
+    let address: String
+    let resolver: Resolver
+    @Environment(AppState.self) private var appState
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var appeared = false
+
+    func body(content: Content) -> some View {
+        @Bindable var appState = appState
+        let origin = MealDraftOrigin(address)
+        // On a cold launch the tester warning is requested as the loading screen disappears.
+        let ready = appeared && !DevelopmentBranchAlerter.shared.isPresented
+        return content
+            .onAppear { appeared = true }
+            .task(id: scenePhase == .active ? origin?.url : nil) {
+                guard scenePhase == .active, let origin else { return }
+                let inbox = MealDraftInboxes.inbox(for: origin, resolver: resolver)
+                while !Task.isCancelled {
+                    await inbox.refresh()
+                    do { try await Task.sleep(for: .seconds(inbox.pollSeconds)) } catch { return }
+                }
+            }
+            .onChange(of: address) { appState.mealDraftRoute = nil }
+            .sheet(item: ready ? $appState.mealDraftRoute : .constant(nil)) { route in
+                if route.destination == .inbox, let origin, origin == route.origin {
+                    MealDraftList(inbox: MealDraftInboxes.inbox(for: origin, resolver: resolver))
+                } else {
+                    NavigationStack {
+                        Group {
+                            if route.destination == .invalidLink {
+                                ContentUnavailableView("Invalid meal link", systemImage: "link",
+                                                       description: Text("Open the draft again from Home."))
+                            } else if case let .review(id) = route.destination, let origin, origin == route.origin {
+                                LinkedMealDraft(inbox: MealDraftInboxes.inbox(for: origin, resolver: resolver), id: id)
+                                    .id(route.id)
+                            } else {
+                                ContentUnavailableView("Connect to Home", systemImage: "fork.knife",
+                                                       description: Text("Open Settings → Services → Meal drafts in Trio."))
+                            }
+                        }
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Done") { appState.mealDraftRoute = nil }
+                            }
+                        }
+                    }
+                    .privacySensitive()
+                }
+            }
+    }
+}
+
+private struct LinkedMealDraft: View {
+    let inbox: MealDraftInbox
+    let id: UUID
+    @State private var result: MealDraftInbox.LinkResult?
+    @State private var attempt = 0
+    @State private var loading = true
+
+    var body: some View {
+        ZStack {
+            switch result {
+            case nil:
+                ProgressView("Opening meal draft…")
+            case .found:
+                MealDraftReview(inbox: inbox, id: id)
+            case .missing:
+                ContentUnavailableView("Draft no longer pending", systemImage: "fork.knife",
+                                       description: Text("Check Meals in History for saved meals."))
+            case let .unavailable(message):
+                ContentUnavailableView {
+                    Label("Can’t open meal draft", systemImage: "fork.knife")
+                } description: {
+                    Text(message)
+                } actions: {
+                    Button {
+                        loading = true
+                        attempt += 1
+                    } label: {
+                        Text("Try again").opacity(loading ? 0 : 1)
+                            .overlay { if loading { ProgressView() } }
+                    }
+                    .disabled(loading)
+                }
             }
         }
-        .sheet(isPresented: $showing) { MealDraftList(inbox: inbox) }
+        .task(id: attempt) {
+            guard loading else { return }
+            let response = await inbox.lookup(id)
+            guard !Task.isCancelled else { return }
+            result = response
+            loading = false
+        }
     }
 }
 

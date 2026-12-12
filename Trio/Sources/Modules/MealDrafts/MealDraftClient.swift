@@ -5,6 +5,34 @@ protocol MealDraftRemote {
     func resolve(_ id: UUID, as outcome: MealDraftOutcome) async throws
 }
 
+struct MealDraftRoute: Identifiable {
+    enum Destination: Equatable {
+        case inbox, review(UUID), invalidLink
+    }
+
+    // A second tap, even on the same draft, must start a new lookup.
+    let id = UUID()
+    let origin: MealDraftOrigin?
+    let destination: Destination
+
+    init(inbox origin: MealDraftOrigin) {
+        self.origin = origin
+        destination = .inbox
+    }
+
+    init(url: URL, configured: String) {
+        origin = MealDraftOrigin(configured)
+        // Compare the whole URL so even encoded separators, credentials and empty queries are rejected.
+        guard let draftID = UUID(uuidString: url.lastPathComponent),
+              url.absoluteString == "trio://meal-draft/\(draftID.uuidString.lowercased())"
+        else {
+            destination = .invalidLink
+            return
+        }
+        destination = .review(draftID)
+    }
+}
+
 struct MealDraftOrigin: Equatable {
     static let setting = "mealDraftDashboardOrigin"
     let url: URL
