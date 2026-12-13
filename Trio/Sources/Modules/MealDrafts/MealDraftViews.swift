@@ -146,6 +146,7 @@ private struct MealDraftSheet: View {
     let origin: MealDraftOrigin?
     let resolver: Resolver
     @Environment(AppState.self) private var appState
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     @State private var inboxPath: [UUID] = []
     @State private var lastRoute: MealDraftRoute?
@@ -170,6 +171,16 @@ private struct MealDraftSheet: View {
         }
         .onChange(of: route?.id, initial: true) { lastRoute = route }
         .privacySensitive()
+        // System link confirmation can snapshot the outgoing editor. Cover it
+        // while inactive without tearing down the form or discarding edits.
+        .accessibilityHidden(scenePhase != .active)
+        .overlay {
+            if scenePhase != .active {
+                Color(uiColor: .systemBackground)
+                    .ignoresSafeArea()
+                    .overlay { ProgressView() }
+            }
+        }
     }
 
     @ViewBuilder private func linkedDraft(_ route: MealDraftRoute) -> some View {
