@@ -82,17 +82,18 @@ private struct MealDraftRefreshButton: View {
 
 struct MealDraftHomeBanner: View {
     @StateObject private var inbox: MealDraftInbox
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var showing = false
+    @Environment(AppState.self) private var appState
+    let origin: MealDraftOrigin
 
     init(origin: MealDraftOrigin, resolver: Resolver) {
+        self.origin = origin
         _inbox = StateObject(wrappedValue: MealDraftInboxes.inbox(for: origin, resolver: resolver))
     }
 
     var body: some View {
         VStack(spacing: 0) {
             if !inbox.pending.isEmpty || inbox.needsAttention {
-                Button { showing = true } label: {
+                Button { appState.mealDraftRoute = MealDraftRoute(inbox: origin) } label: {
                     HStack {
                         Image(systemName: "fork.knife").foregroundStyle(Color.loopYellow)
                         if inbox.pending.count == 1 { Text("Review meal draft") }
@@ -106,14 +107,137 @@ struct MealDraftHomeBanner: View {
                 .buttonStyle(.plain)
             }
         }
-        .task(id: scenePhase) {
-            guard scenePhase == .active else { return }
-            while !Task.isCancelled {
-                await inbox.refresh()
-                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+    }
+}
+
+/// Present above the tabs so a link also works from History or Settings without resetting the tab.
+struct MealDraftPresenter: ViewModifier {
+    let address: String
+    let resolver: Resolver
+    @Environment(AppState.self) private var appState
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var appeared = false
+
+    func body(content: Content) -> some View {
+        @Bindable var appState = appState
+        let origin = MealDraftOrigin(address)
+        // On a cold launch the tester warning is requested as the loading screen disappears.
+        let ready = appeared && !DevelopmentBranchAlerter.shared.isPresented
+        return content
+            .onAppear { appeared = true }
+            .task(id: scenePhase == .active ? origin?.url : nil) {
+                guard scenePhase == .active, let origin else { return }
+                let inbox = MealDraftInboxes.inbox(for: origin, resolver: resolver)
+                while !Task.isCancelled {
+                    await inbox.refresh()
+                    do { try await Task.sleep(for: .seconds(inbox.pollSeconds)) } catch { return }
+                }
+            }
+            .onChange(of: address) { appState.mealDraftRoute = nil }
+            .sheet(isPresented: ready ? $appState.showingMealDraft : .constant(false)) {
+                MealDraftSheet(origin: origin, resolver: resolver)
+            }
+    }
+}
+
+/// Keep one navigation bar alive when another link arrives during review.
+/// Only the inbox uses a back stack. A link always replaces its contents at the root.
+private struct MealDraftSheet: View {
+    let origin: MealDraftOrigin?
+    let resolver: Resolver
+    @Environment(AppState.self) private var appState
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dismiss) private var dismiss
+    @State private var inboxPath: [UUID] = []
+    @State private var lastRoute: MealDraftRoute?
+
+    var body: some View {
+        // SwiftUI clears the presentation binding before the sheet slides away.
+        // Keep the outgoing content mounted, but always prefer an incoming link.
+        let route = appState.mealDraftRoute ?? lastRoute
+        NavigationStack(path: route?.destination == .inbox ? $inboxPath : .constant([])) {
+            if let route {
+                if route.destination == .inbox, let origin, origin == route.origin {
+                    MealDraftList(inbox: MealDraftInboxes.inbox(for: origin, resolver: resolver))
+                } else {
+                    linkedDraft(route)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Done") { dismiss() }
+                            }
+                        }
+                }
             }
         }
-        .sheet(isPresented: $showing) { MealDraftList(inbox: inbox) }
+        .onChange(of: route?.id, initial: true) { lastRoute = route }
+        .privacySensitive()
+        // System link confirmation can snapshot the outgoing editor. Cover it
+        // while inactive without tearing down the form or discarding edits.
+        .accessibilityHidden(scenePhase != .active)
+        .overlay {
+            if scenePhase != .active {
+                Color(uiColor: .systemBackground)
+                    .ignoresSafeArea()
+                    .overlay { ProgressView() }
+            }
+        }
+    }
+
+    @ViewBuilder private func linkedDraft(_ route: MealDraftRoute) -> some View {
+        if route.destination == .invalidLink {
+            ContentUnavailableView("Invalid meal link", systemImage: "link",
+                                   description: Text("Open the draft again from Home."))
+        } else if case let .review(id) = route.destination, let origin, origin == route.origin {
+            LinkedMealDraft(inbox: MealDraftInboxes.inbox(for: origin, resolver: resolver), id: id)
+                .id(route.id)
+        } else {
+            ContentUnavailableView("Connect to Home", systemImage: "fork.knife",
+                                   description: Text("Open Settings → Services → Meal drafts in Trio."))
+        }
+    }
+}
+
+private struct LinkedMealDraft: View {
+    let inbox: MealDraftInbox
+    let id: UUID
+    @State private var result: MealDraftInbox.LinkResult?
+    @State private var attempt = 0
+    @State private var loading = true
+
+    var body: some View {
+        ZStack {
+            switch result {
+            case nil:
+                ProgressView("Opening meal draft…")
+            case .found:
+                MealDraftReview(inbox: inbox, id: id)
+            case .missing:
+                ContentUnavailableView("Draft no longer pending", systemImage: "fork.knife",
+                                       description: Text("Check Meals in History for saved meals."))
+            case let .unavailable(message):
+                ContentUnavailableView {
+                    Label("Can’t open meal draft", systemImage: "fork.knife")
+                } description: {
+                    Text(message)
+                } actions: {
+                    Button {
+                        loading = true
+                        attempt += 1
+                    } label: {
+                        Text("Try again").opacity(loading ? 0 : 1)
+                            .overlay { if loading { ProgressView() } }
+                    }
+                    .disabled(loading)
+                }
+            }
+        }
+        .task(id: attempt) {
+            guard loading else { return }
+            let response = await inbox.lookup(id)
+            guard !Task.isCancelled else { return }
+            result = response
+            loading = false
+        }
     }
 }
 
@@ -122,36 +246,33 @@ private struct MealDraftList: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            List {
-                if !inbox.denied {
-                    ForEach(inbox.pending) { draft in
-                        NavigationLink(value: draft.id) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(draft.name.isEmpty ? String(localized: "Unnamed meal") : draft.name).font(.headline)
-                                if let date = draft.date {
-                                    Text(date.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(.secondary)
-                                }
+        List {
+            if !inbox.denied {
+                ForEach(inbox.pending) { draft in
+                    NavigationLink(value: draft.id) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(draft.name.isEmpty ? String(localized: "Unnamed meal") : draft.name).font(.headline)
+                            if let date = draft.date {
+                                Text(date.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(.secondary)
                             }
                         }
                     }
-                    if inbox.pending.isEmpty { Text("No meals to review").foregroundStyle(.secondary) }
                 }
-                MealDraftRefreshButton(inbox: inbox)
-                if !inbox.denied {
-                    if inbox.hasConflict {
-                        Text("The dashboard has a different decision or no longer has this draft. Check Meals in History.")
-                    } else if inbox.hasUnsent {
-                        Text("Waiting to sync your decision.").foregroundStyle(.secondary)
-                    }
-                }
-                if let message = inbox.message { Text(message).foregroundStyle(.secondary) }
+                if inbox.pending.isEmpty { Text("No meals to review").foregroundStyle(.secondary) }
             }
-            .navigationDestination(for: UUID.self) { id in MealDraftReview(inbox: inbox, id: id) }
-            .navigationTitle("Meal drafts")
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            MealDraftRefreshButton(inbox: inbox)
+            if !inbox.denied {
+                if inbox.hasConflict {
+                    Text("The dashboard has a different decision or no longer has this draft. Check Meals in History.")
+                } else if inbox.hasUnsent {
+                    Text("Waiting to sync your decision.").foregroundStyle(.secondary)
+                }
+            }
+            if let message = inbox.message { Text(message).foregroundStyle(.secondary) }
         }
-        .privacySensitive()
+        .navigationDestination(for: UUID.self) { id in MealDraftReview(inbox: inbox, id: id) }
+        .navigationTitle("Meal drafts")
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
     }
 }
 
@@ -164,15 +285,24 @@ struct MealDraftReview: View {
     @ObservedObject var inbox: MealDraftInbox
     let id: UUID
     @State private var reviewed: MealDraft?
+    @State private var lastDraft: MealDraft?
     @State private var choosingTime = false
     @State private var chosenTime = Date()
     @FocusState private var focusedField: Field?
     @Environment(\.dismiss) private var dismiss
 
+    // A local save or dismissal removes the draft before the closing animation.
+    // Keep the final values read-only for that transition. Never restore a revoked draft.
+    private var displayedDraft: MealDraft? {
+        if let draft = inbox.draft(id) { return draft }
+        guard lastDraft?.id == id, inbox.didResolve(id) else { return nil }
+        return lastDraft
+    }
+
     /// Use the latest draft for every keystroke so independent text fields never overwrite each other.
     private func field<Value>(_ path: WritableKeyPath<MealDraft, Value>, default fallback: Value) -> Binding<Value> {
         Binding(
-            get: { inbox.draft(id)?[keyPath: path] ?? fallback },
+            get: { displayedDraft?[keyPath: path] ?? fallback },
             set: {
                 guard var draft = inbox.draft(id) else { return }
                 draft[keyPath: path] = $0
@@ -183,7 +313,7 @@ struct MealDraftReview: View {
 
     private func item(_ index: Int, _ path: WritableKeyPath<DashboardMealDraft.Item, String?>) -> Binding<String> {
         Binding(get: {
-            guard let draft = inbox.draft(id), draft.items.indices.contains(index) else { return "" }
+            guard let draft = displayedDraft, draft.items.indices.contains(index) else { return "" }
             return draft.items[index][keyPath: path] ?? ""
         }, set: {
             guard var draft = inbox.draft(id), draft.items.indices.contains(index) else { return }
@@ -224,7 +354,7 @@ struct MealDraftReview: View {
 
     var body: some View {
         Group {
-            if let draft = inbox.draft(id) {
+            if let draft = displayedDraft {
                 let issue = draft.validationMessage(settings: inbox.mealSettings())
                 Form {
                     Section("Meal") {
@@ -286,10 +416,13 @@ struct MealDraftReview: View {
                         }
                     }
                 }
-                .disabled(inbox.saving != nil)
+                .disabled(inbox.saving != nil || inbox.draft(id) == nil)
             } else {
-                Color.clear.onAppear { dismiss() }
+                Color.clear
             }
+        }
+        .onChange(of: inbox.draft(id), initial: true) { _, draft in
+            if let draft { lastDraft = draft } else { dismiss() }
         }
         .navigationTitle("Review meal").navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.interactively)

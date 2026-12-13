@@ -26,7 +26,9 @@ import Foundation
     @Published private(set) var message: String?
     @Published private(set) var saving: UUID?
     @Published private(set) var denied = false
-    @Published private(set) var refreshing = false
+    @Published private var refreshTask: Task<Bool, Never>?
+    var refreshing: Bool { refreshTask != nil }
+    private(set) var pollSeconds = 5
     private var loaded = false
     private let file: URL
     private let remote: MealDraftRemote
@@ -43,6 +45,9 @@ import Foundation
         mealSettings = settings
         saveReviewed = save
         self.hasSaved = hasSaved
+        // Size the Home banner from the protected cache before first layout.
+        // A locked file is retried by refresh, and links still require a fresh response.
+        try? load()
     }
 
     static func cacheFile(origin: MealDraftOrigin) -> URL {
@@ -61,6 +66,7 @@ import Foundation
     var needsAttention: Bool { !denied && (hasConflict || !archive.confirming.isEmpty || (message != nil && hasUnsent)) }
 
     func draft(_ id: UUID) -> MealDraft? { denied ? nil : archive.drafts[id] }
+    func didResolve(_ id: UUID) -> Bool { !denied && archive.decisions[id] != nil }
 
     private func load() throws {
         guard !loaded else { return }
@@ -141,16 +147,44 @@ import Foundation
         }
     }
 
-    func refresh() async {
-        guard !refreshing else { return }
-        refreshing = true
-        defer { refreshing = false }
+    enum LinkResult: Equatable {
+        case found, missing, unavailable(String)
+    }
+
+    func lookup(_ id: UUID) async -> LinkResult {
+        // A poll already on the wire may predate the new draft. Check once more on a miss.
+        let joinedPoll = refreshing
+        var current = await refresh()
+        if joinedPoll, current, archive.drafts[id] == nil, archive.decisions[id] == nil, !Task.isCancelled {
+            current = await refresh()
+        }
+        guard current, !denied else {
+            return .unavailable(message ?? String(localized: "Couldn’t check this draft. Try again."))
+        }
+        guard archive.drafts[id] != nil, !archive.confirming.contains(id) else { return .missing }
+        return .found
+    }
+
+    /// Foreground polling, manual refresh and links all wait for the same protected update.
+    @discardableResult func refresh() async -> Bool {
+        if let refreshTask { return await refreshTask.value }
+        let task = Task {
+            let success = await performRefresh()
+            pollSeconds = success ? 5 : min(pollSeconds * 2, 60)
+            refreshTask = nil
+            return success
+        }
+        refreshTask = task
+        return await task.value
+    }
+
+    private func performRefresh() async -> Bool {
         do {
             try load()
             for id in archive.confirming where id != saving { try await reconcile(id) }
         } catch {
             message = String(localized: "Unlock your iPhone and retry to open the saved drafts.")
-            return
+            return false
         }
 
         do {
@@ -174,6 +208,7 @@ import Foundation
                 }
             }
             message = nil
+            return true
         } catch MealDraftError.denied {
             denied = true
             do { try change { $0.accessDenied = true } } catch { /* Keep hidden in memory as well. */ }
@@ -181,5 +216,6 @@ import Foundation
         } catch {
             message = String(localized: "Dashboard unavailable. Check your Tailscale connection and retry.")
         }
+        return false
     }
 }

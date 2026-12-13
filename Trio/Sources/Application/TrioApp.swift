@@ -354,7 +354,6 @@ extension Notification.Name {
                             )
                             .environment(appState)
                             .environmentObject(Icons())
-                            .onOpenURL(perform: handleURL)
                     }
                 } else if onboardingManager.shouldShowOnboarding {
                     // Show onboarding if needed
@@ -371,9 +370,9 @@ extension Notification.Name {
                         .environment(\.managedObjectContext, coreDataStack.persistentContainer.viewContext)
                         .environment(appState)
                         .environmentObject(Icons())
-                        .onOpenURL(perform: handleURL)
                 }
             }
+            .onOpenURL(perform: handleURL)
             // Global upper bound on Dynamic Type: keep accessibility scaling but stop before the
             // extreme sizes that shatter dense layouts. Fragile screens cap tighter (see Home, Statistics).
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
@@ -549,6 +548,9 @@ extension Notification.Name {
         let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
 
         switch components?.host {
+        case "meal-draft":
+            let configured = UserDefaults.standard.string(forKey: MealDraftOrigin.setting) ?? ""
+            appState.mealDraftRoute = MealDraftRoute(url: url, configured: configured)
         case "device-select-resp":
             resolver.resolve(NotificationCenter.self)!.post(name: .openFromGarminConnect, object: url)
         default: break

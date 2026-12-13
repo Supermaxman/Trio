@@ -607,6 +607,7 @@ extension Home {
                     CustomProgressView(text: String(localized: "Updating IOB...", comment: "Progress text when updating IOB"))
                 }
             }
+            .modifier(MealDraftPresenter(address: mealDraftAddress, resolver: resolver))
             .sheet(isPresented: $showQuickPickTreatmentsPicker) {
                 QuickPickTreatmentsView(
                     bolusSuggestions: state.quickPickBolusSuggestions,
