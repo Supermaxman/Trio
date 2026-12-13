@@ -106,6 +106,20 @@ private actor DraftServer: MealDraftRemote {
         }
     }
 
+    @Test func aNewLinkReplacesTheInboxRouteUntilTheSheetCloses() throws {
+        let origin = try #require(MealDraftOrigin("https://dashboard.example.ts.net"))
+        let state = AppState()
+        #expect(!state.showingMealDraft)
+        state.mealDraftRoute = MealDraftRoute(inbox: origin)
+        #expect(state.showingMealDraft)
+        let link = try #require(URL(string: "trio://meal-draft/84bb6dfb-5b68-4fd4-a4c9-8d7904914549"))
+        let review = MealDraftRoute(url: link, configured: origin.url.absoluteString)
+        state.mealDraftRoute = review
+        #expect(state.showingMealDraft && state.mealDraftRoute?.id == review.id)
+        state.showingMealDraft = false
+        #expect(state.mealDraftRoute == nil)
+    }
+
     @Test func linkWaitsForThePollAndKeepsEditsOnlyOnTheMatchingPendingDraft() async throws {
         let raw = try JSONDecoder().decode(DashboardMealDraft.self, from: Data(Self.fixture.utf8))
         let other = try JSONDecoder().decode(DashboardMealDraft.self, from: Data("""

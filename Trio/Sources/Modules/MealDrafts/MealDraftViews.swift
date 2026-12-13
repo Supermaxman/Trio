@@ -134,32 +134,51 @@ struct MealDraftPresenter: ViewModifier {
                 }
             }
             .onChange(of: address) { appState.mealDraftRoute = nil }
-            .sheet(item: ready ? $appState.mealDraftRoute : .constant(nil)) { route in
+            .sheet(isPresented: ready ? $appState.showingMealDraft : .constant(false)) {
+                MealDraftSheet(origin: origin, resolver: resolver)
+            }
+    }
+}
+
+/// Keep one navigation bar alive when another link arrives during review.
+/// Only the inbox uses a back stack. A link always replaces its contents at the root.
+private struct MealDraftSheet: View {
+    let origin: MealDraftOrigin?
+    let resolver: Resolver
+    @Environment(AppState.self) private var appState
+    @Environment(\.dismiss) private var dismiss
+    @State private var inboxPath: [UUID] = []
+
+    var body: some View {
+        let route = appState.mealDraftRoute
+        NavigationStack(path: route?.destination == .inbox ? $inboxPath : .constant([])) {
+            if let route {
                 if route.destination == .inbox, let origin, origin == route.origin {
                     MealDraftList(inbox: MealDraftInboxes.inbox(for: origin, resolver: resolver))
                 } else {
-                    NavigationStack {
-                        Group {
-                            if route.destination == .invalidLink {
-                                ContentUnavailableView("Invalid meal link", systemImage: "link",
-                                                       description: Text("Open the draft again from Home."))
-                            } else if case let .review(id) = route.destination, let origin, origin == route.origin {
-                                LinkedMealDraft(inbox: MealDraftInboxes.inbox(for: origin, resolver: resolver), id: id)
-                                    .id(route.id)
-                            } else {
-                                ContentUnavailableView("Connect to Home", systemImage: "fork.knife",
-                                                       description: Text("Open Settings → Services → Meal drafts in Trio."))
-                            }
-                        }
+                    linkedDraft(route)
                         .toolbar {
                             ToolbarItem(placement: .cancellationAction) {
-                                Button("Done") { appState.mealDraftRoute = nil }
+                                Button("Done") { dismiss() }
                             }
                         }
-                    }
-                    .privacySensitive()
                 }
             }
+        }
+        .privacySensitive()
+    }
+
+    @ViewBuilder private func linkedDraft(_ route: MealDraftRoute) -> some View {
+        if route.destination == .invalidLink {
+            ContentUnavailableView("Invalid meal link", systemImage: "link",
+                                   description: Text("Open the draft again from Home."))
+        } else if case let .review(id) = route.destination, let origin, origin == route.origin {
+            LinkedMealDraft(inbox: MealDraftInboxes.inbox(for: origin, resolver: resolver), id: id)
+                .id(route.id)
+        } else {
+            ContentUnavailableView("Connect to Home", systemImage: "fork.knife",
+                                   description: Text("Open Settings → Services → Meal drafts in Trio."))
+        }
     }
 }
 
@@ -212,36 +231,33 @@ private struct MealDraftList: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            List {
-                if !inbox.denied {
-                    ForEach(inbox.pending) { draft in
-                        NavigationLink(value: draft.id) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(draft.name.isEmpty ? String(localized: "Unnamed meal") : draft.name).font(.headline)
-                                if let date = draft.date {
-                                    Text(date.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(.secondary)
-                                }
+        List {
+            if !inbox.denied {
+                ForEach(inbox.pending) { draft in
+                    NavigationLink(value: draft.id) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(draft.name.isEmpty ? String(localized: "Unnamed meal") : draft.name).font(.headline)
+                            if let date = draft.date {
+                                Text(date.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(.secondary)
                             }
                         }
                     }
-                    if inbox.pending.isEmpty { Text("No meals to review").foregroundStyle(.secondary) }
                 }
-                MealDraftRefreshButton(inbox: inbox)
-                if !inbox.denied {
-                    if inbox.hasConflict {
-                        Text("The dashboard has a different decision or no longer has this draft. Check Meals in History.")
-                    } else if inbox.hasUnsent {
-                        Text("Waiting to sync your decision.").foregroundStyle(.secondary)
-                    }
-                }
-                if let message = inbox.message { Text(message).foregroundStyle(.secondary) }
+                if inbox.pending.isEmpty { Text("No meals to review").foregroundStyle(.secondary) }
             }
-            .navigationDestination(for: UUID.self) { id in MealDraftReview(inbox: inbox, id: id) }
-            .navigationTitle("Meal drafts")
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            MealDraftRefreshButton(inbox: inbox)
+            if !inbox.denied {
+                if inbox.hasConflict {
+                    Text("The dashboard has a different decision or no longer has this draft. Check Meals in History.")
+                } else if inbox.hasUnsent {
+                    Text("Waiting to sync your decision.").foregroundStyle(.secondary)
+                }
+            }
+            if let message = inbox.message { Text(message).foregroundStyle(.secondary) }
         }
-        .privacySensitive()
+        .navigationDestination(for: UUID.self) { id in MealDraftReview(inbox: inbox, id: id) }
+        .navigationTitle("Meal drafts")
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
     }
 }
 

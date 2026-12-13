@@ -6,6 +6,10 @@ import UIKit
 @Observable class AppState {
     // A URL can arrive before the Home tabs exist.
     var mealDraftRoute: MealDraftRoute?
+    var showingMealDraft: Bool {
+        get { mealDraftRoute != nil }
+        set { if !newValue { mealDraftRoute = nil } }
+    }
 
     func trioBackgroundColor(for colorScheme: ColorScheme) -> LinearGradient {
         colorScheme == .dark
