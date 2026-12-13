@@ -146,12 +146,17 @@ private actor DraftServer: MealDraftRemote {
         await remote.list([other])
         #expect(await inbox.lookup(raw.id) == .missing)
         #expect(inbox.draft(raw.id) == nil)
+        #expect(!inbox.didResolve(raw.id))
         #expect(inbox.pending.map(\.id) == [other.id])
         #expect(await remote.responses.isEmpty)
         await remote.acceptDecisions()
         await inbox.dismiss(other.id)
         #expect(await inbox.lookup(other.id) == .missing)
+        #expect(inbox.didResolve(other.id))
         #expect(await remote.responses == [.dismissed])
+        await remote.setDenied(true)
+        await inbox.refresh()
+        #expect(!inbox.didResolve(other.id))
     }
 
     @Test func offlineAndDeniedLinksDoNotReopenTheCacheAndBackoffResets() async throws {
@@ -247,6 +252,7 @@ private actor DraftServer: MealDraftRemote {
         inbox.edit(draft)
         await inbox.save(draft)
         #expect(saves == 1 && inbox.pending.isEmpty && inbox.hasUnsent)
+        #expect(inbox.didResolve(draft.id))
         let reopened = MealDraftInbox(file: interrupted, remote: remote, settings: { TrioSettings() },
                                       save: { _ in saves += 1 }, hasSaved: { _ in confirmed })
         await remote.acceptDecisions()

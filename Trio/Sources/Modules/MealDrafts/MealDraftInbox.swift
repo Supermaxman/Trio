@@ -66,6 +66,7 @@ import Foundation
     var needsAttention: Bool { !denied && (hasConflict || !archive.confirming.isEmpty || (message != nil && hasUnsent)) }
 
     func draft(_ id: UUID) -> MealDraft? { denied ? nil : archive.drafts[id] }
+    func didResolve(_ id: UUID) -> Bool { !denied && archive.decisions[id] != nil }
 
     private func load() throws {
         guard !loaded else { return }

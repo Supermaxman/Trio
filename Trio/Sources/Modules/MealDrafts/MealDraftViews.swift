@@ -148,9 +148,12 @@ private struct MealDraftSheet: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
     @State private var inboxPath: [UUID] = []
+    @State private var lastRoute: MealDraftRoute?
 
     var body: some View {
-        let route = appState.mealDraftRoute
+        // SwiftUI clears the presentation binding before the sheet slides away.
+        // Keep the outgoing content mounted, but always prefer an incoming link.
+        let route = appState.mealDraftRoute ?? lastRoute
         NavigationStack(path: route?.destination == .inbox ? $inboxPath : .constant([])) {
             if let route {
                 if route.destination == .inbox, let origin, origin == route.origin {
@@ -165,6 +168,7 @@ private struct MealDraftSheet: View {
                 }
             }
         }
+        .onChange(of: route?.id, initial: true) { lastRoute = route }
         .privacySensitive()
     }
 
@@ -270,15 +274,24 @@ struct MealDraftReview: View {
     @ObservedObject var inbox: MealDraftInbox
     let id: UUID
     @State private var reviewed: MealDraft?
+    @State private var lastDraft: MealDraft?
     @State private var choosingTime = false
     @State private var chosenTime = Date()
     @FocusState private var focusedField: Field?
     @Environment(\.dismiss) private var dismiss
 
+    // A local save or dismissal removes the draft before the closing animation.
+    // Keep the final values read-only for that transition. Never restore a revoked draft.
+    private var displayedDraft: MealDraft? {
+        if let draft = inbox.draft(id) { return draft }
+        guard lastDraft?.id == id, inbox.didResolve(id) else { return nil }
+        return lastDraft
+    }
+
     /// Use the latest draft for every keystroke so independent text fields never overwrite each other.
     private func field<Value>(_ path: WritableKeyPath<MealDraft, Value>, default fallback: Value) -> Binding<Value> {
         Binding(
-            get: { inbox.draft(id)?[keyPath: path] ?? fallback },
+            get: { displayedDraft?[keyPath: path] ?? fallback },
             set: {
                 guard var draft = inbox.draft(id) else { return }
                 draft[keyPath: path] = $0
@@ -289,7 +302,7 @@ struct MealDraftReview: View {
 
     private func item(_ index: Int, _ path: WritableKeyPath<DashboardMealDraft.Item, String?>) -> Binding<String> {
         Binding(get: {
-            guard let draft = inbox.draft(id), draft.items.indices.contains(index) else { return "" }
+            guard let draft = displayedDraft, draft.items.indices.contains(index) else { return "" }
             return draft.items[index][keyPath: path] ?? ""
         }, set: {
             guard var draft = inbox.draft(id), draft.items.indices.contains(index) else { return }
@@ -330,7 +343,7 @@ struct MealDraftReview: View {
 
     var body: some View {
         Group {
-            if let draft = inbox.draft(id) {
+            if let draft = displayedDraft {
                 let issue = draft.validationMessage(settings: inbox.mealSettings())
                 Form {
                     Section("Meal") {
@@ -392,10 +405,13 @@ struct MealDraftReview: View {
                         }
                     }
                 }
-                .disabled(inbox.saving != nil)
+                .disabled(inbox.saving != nil || inbox.draft(id) == nil)
             } else {
-                Color.clear.onAppear { dismiss() }
+                Color.clear
             }
+        }
+        .onChange(of: inbox.draft(id), initial: true) { _, draft in
+            if let draft { lastDraft = draft } else { dismiss() }
         }
         .navigationTitle("Review meal").navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.interactively)
