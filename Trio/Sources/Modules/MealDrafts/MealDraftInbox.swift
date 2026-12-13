@@ -45,6 +45,9 @@ import Foundation
         mealSettings = settings
         saveReviewed = save
         self.hasSaved = hasSaved
+        // Size the Home banner from the protected cache before first layout.
+        // A locked file is retried by refresh, and links still require a fresh response.
+        try? load()
     }
 
     static func cacheFile(origin: MealDraftOrigin) -> URL {
