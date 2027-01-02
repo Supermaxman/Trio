@@ -27,7 +27,12 @@ final class NotLoopingMonitor: Injectable {
     @Injected() private var settingsManager: SettingsManager!
     @Injected() private var broadcaster: Broadcaster!
 
+    /// The launch time until a successful loop is known, so a fresh install is still watched.
     private var lastLoopDate = Date()
+
+    /// Loops finish off the main thread, snoozes arrive on it. Held for the whole
+    /// re-arm, so a snooze can't put back the schedule a finishing loop just replaced.
+    private let lock = NSLock()
 
     /// Minutes of staleness for each Time-Sensitive warning step.
     private static let warningMinutes: [Int] = [20, 40, 60, 80, 100]
@@ -59,6 +64,11 @@ final class NotLoopingMonitor: Injectable {
     init(resolver: Resolver) {
         injectServices(resolver)
         subscribe(to: apsManager.lastLoopDateSubject.eraseToAnyPublisher())
+        // The subject doesn't replay, so after a relaunch the saved date has to be read.
+        lock.withLock {
+            let savedLoopDate = apsManager.lastLoopDate
+            if savedLoopDate > .distantPast { lastLoopDate = savedLoopDate }
+        }
         broadcaster.register(SnoozeObserver.self, observer: self)
     }
 
@@ -73,16 +83,25 @@ final class NotLoopingMonitor: Injectable {
     private func subscribe(to loopDates: AnyPublisher<Date, Never>) {
         loopDates
             .sink { [weak self] date in
-                self?.lastLoopDate = date
-                self?.rescheduleAlarm()
+                guard let self else { return }
+                lock.withLock {
+                    self.lastLoopDate = date
+                    self.rescheduleAlarm()
+                }
             }
             .store(in: &subscriptions)
     }
 
+    /// Call with `lock` held.
     private func rescheduleAlarm() {
+        let now = Date()
+        // Once its time has passed, the Critical alarm is due, ringing or answered.
+        // `issue` can't arm it again, so a snooze leaves it alone; a new loop clears it.
+        let isCriticalPast = now.timeIntervalSince(lastLoopDate) >= TimeInterval(Self.criticalMinutes * 60)
+
         // Retract first — clears pending UN, modal timer, and throttler so the
         // next issueAlert isn't blocked by 5-min duplicate suppression.
-        for identifier in Self.allIDs {
+        for identifier in Self.allIDs where !(isCriticalPast && identifier == Self.alertID) {
             trioAlertManager.retractAlert(identifier: identifier)
         }
 
@@ -97,7 +116,6 @@ final class NotLoopingMonitor: Injectable {
               apsManager?.isSuspended != true
         else { return }
 
-        let now = Date()
         for (index, minutes) in Self.warningMinutes.enumerated() {
             issue(identifier: Self.warningID(index + 1), after: minutes, level: .timeSensitive, now: now)
         }
@@ -140,6 +158,6 @@ extension NotLoopingMonitor: SnoozeObserver {
     /// the ones inside it. Re-arm from the same anchor; `TrioAlertManager`
     /// drops the steps that fall inside the window and keeps the rest.
     @MainActor func snoozeDidChange(_: Date) {
-        rescheduleAlarm()
+        lock.withLock { rescheduleAlarm() }
     }
 }
