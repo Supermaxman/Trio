@@ -1,6 +1,8 @@
 import Combine
 import Foundation
 import LoopKit
+import LoopKitUI
+import Swinject
 import Testing
 import UserNotifications
 
@@ -18,8 +20,13 @@ final class SpyAlertManager: TrioAlertManager {
     private(set) var callLog: [Call] = []
     private(set) var issuedAlerts: [Alert] = []
     private(set) var retractedIdentifiers: [Alert.Identifier] = []
+    /// Runs once, just before the next alert is recorded.
+    var beforeNextIssue: (() -> Void)?
 
     func issueAlert(_ alert: Alert) {
+        let hook = beforeNextIssue
+        beforeNextIssue = nil
+        hook?()
         callLog.append(.issue(alert))
         issuedAlerts.append(alert)
     }
@@ -146,4 +153,125 @@ final class SpyAlertManager: TrioAlertManager {
             #expect(alert.trigger != .immediate)
         }
     }
+
+    // MARK: - Snoozing after a relaunch
+
+    /// Starts the monitor the way an app launch does, with `savedLoopDate` stored by an earlier run.
+    private func relaunch(savedLoopDate: Date) -> (monitor: NotLoopingMonitor, aps: StubAPSManager, spy: SpyAlertManager) {
+        let aps = StubAPSManager(lastLoopDate: savedLoopDate)
+        let spy = SpyAlertManager()
+        let container = Container()
+        container.register(APSManager.self) { _ in aps }
+        container.register(TrioAlertManager.self) { _ in spy }
+        container.register(SettingsManager.self) { _ in StubSettingsManager() }
+        container.register(Broadcaster.self) { _ in StubBroadcaster() }
+        return (NotLoopingMonitor(resolver: container), aps, spy)
+    }
+
+    private func minutesAgo(_ minutes: Double) -> Date { Date(timeIntervalSinceNow: -minutes * 60) }
+
+    @Test("A snooze after a relaunch keeps the saved loop's schedule") @MainActor func snoozeAfterRelaunch() throws {
+        // Last loop 1:00, relaunch 2:30, snooze 2:35: the alarm stays due at 3:00.
+        let app = relaunch(savedLoopDate: minutesAgo(95))
+        app.monitor.snoozeDidChange(Date())
+
+        try #require(app.spy.issuedAlerts.map(\.identifier) == [warningID(5), criticalID])
+        expectDelay(app.spy.issuedAlerts[0].trigger, 5)
+        expectDelay(app.spy.issuedAlerts[1].trigger, 25)
+    }
+
+    @Test("A snooze leaves an overdue critical alarm, the next loop clears it") @MainActor func snoozeWhenOverdue() {
+        let app = relaunch(savedLoopDate: minutesAgo(125))
+        app.monitor.snoozeDidChange(Date())
+
+        #expect(!app.spy.retractedIdentifiers.contains(criticalID))
+        #expect(app.spy.issuedAlerts.isEmpty)
+
+        app.aps.lastLoopDateSubject.send(Date())
+        #expect(app.spy.retractedIdentifiers.contains(criticalID))
+        #expect(app.spy.issuedAlerts.count == 6)
+    }
+
+    @Test("With no loop ever saved, a snooze arms the ladder from launch") @MainActor func snoozeBeforeFirstLoop() throws {
+        let app = relaunch(savedLoopDate: .distantPast)
+        app.monitor.snoozeDidChange(Date())
+
+        try #require(app.spy.issuedAlerts.count == 6)
+        for (alert, minutes) in zip(app.spy.issuedAlerts, [20, 40, 60, 80, 100, 120]) {
+            expectDelay(alert.trigger, minutes)
+        }
+    }
+
+    @Test("A loop that finishes during a snooze sets the final schedule") @MainActor func loopFinishesDuringSnooze() throws {
+        // Only the critical step is still ahead, so it is the alert the loop races with.
+        let app = relaunch(savedLoopDate: minutesAgo(110))
+        app.aps.lastLoopDateSubject.send(minutesAgo(110))
+        let loop = DispatchGroup()
+        app.spy.beforeNextIssue = {
+            DispatchQueue.global().async(group: loop) { app.aps.lastLoopDateSubject.send(Date()) }
+            // Times out when the loop has to wait for the snooze, as it should.
+            _ = loop.wait(timeout: .now() + 1)
+        }
+        app.monitor.snoozeDidChange(Date())
+        #expect(loop.wait(timeout: .now() + 10) == .success)
+
+        let critical = try #require(app.spy.issuedAlerts.last { $0.identifier == criticalID })
+        expectDelay(critical.trigger, 120)
+    }
+}
+
+// MARK: - Stand-ins for the services the monitor resolves at launch
+
+private final class StubAPSManager: APSManager {
+    let lastLoopDate: Date
+    let lastLoopDateSubject = PassthroughSubject<Date, Never>()
+    let isManualTempBasal = false
+    let isSuspended = false
+
+    init(lastLoopDate: Date) { self.lastLoopDate = lastLoopDate }
+
+    // MARK: - Unused by the monitor
+
+    var pumpManager: PumpManagerUI?
+    let bluetoothManager: BluetoothStateManager? = nil
+    let pumpDisplayState = CurrentValueSubject<PumpDisplayState?, Never>(nil)
+    let pumpName = CurrentValueSubject<String, Never>("")
+    let isLooping = CurrentValueSubject<Bool, Never>(false)
+    let bolusProgress = CurrentValueSubject<Decimal?, Never>(nil)
+    let pumpExpiresAtDate = CurrentValueSubject<Date?, Never>(nil)
+    let pumpActivatedAtDate = CurrentValueSubject<Date?, Never>(nil)
+    let lastError = CurrentValueSubject<Error?, Never>(nil)
+    let iobFileDidUpdate = PassthroughSubject<Void, Never>()
+
+    func heartbeat(date _: Date) {}
+    func markNextLoopUserInitiated() {}
+    func enactBolus(amount _: Double, isSMB _: Bool, completion _: ((BolusEnactmentResult) -> Void)?) async {}
+    func determineBasalSync() async throws {}
+    func simulateDetermineBasal(
+        simulatedCarbsAmount _: Decimal,
+        simulatedBolusAmount _: Decimal,
+        simulatedCarbsDate _: Date?
+    ) async -> Determination? { nil }
+    func roundBolus(amount: Decimal) -> Decimal { amount }
+    func cancelBolus(_: ((Bool, String) -> Void)?) async {}
+}
+
+private final class StubSettingsManager: SettingsManager {
+    var settings: TrioSettings = {
+        var settings = TrioSettings()
+        settings.dosingMode = .closed
+        return settings
+    }()
+
+    var preferences = Preferences()
+    let pumpSettings = PumpSettings(insulinActionCurve: 10, maxBolus: 10, maxBasal: 2)
+    func updateInsulinCurve(_: InsulinType?) {}
+}
+
+/// Keeps other suites' snoozes away from the monitor under test.
+private struct StubBroadcaster: Broadcaster {
+    func register<T>(_: T.Type, observer _: T) {}
+    func unregister<T>(_: T.Type, observer _: T) {}
+    func unregister<T>(_: T.Type) {}
+    func notify<T>(_: T.Type, on _: DispatchQueue, block _: @escaping (T) -> Void) {}
 }
