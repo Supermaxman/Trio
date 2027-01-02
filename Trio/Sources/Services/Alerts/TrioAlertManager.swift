@@ -524,8 +524,9 @@ final class BaseTrioAlertManager: TrioAlertManager, Injectable {
         }
     }
 
-    /// Persisted under the same key UN reads, so a force-quit + relaunch
-    /// during a snooze sees the same end-date.
+    /// Saved as a plain `Date`, which Home, the Watch and the Snooze screen also read, so a force-quit + relaunch
+    /// during a snooze sees the same end-date. Never declare this key with `@Persisted`: it stores JSON, can't
+    /// read the date, and overwrites it at launch.
     private static let snoozeUntilDateKey = "UserNotificationsManager.snoozeUntilDate"
     private static let legacyGlucoseNotificationID = "Trio.glucoseNotification"
 
